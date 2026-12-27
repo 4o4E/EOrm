@@ -464,5 +464,5 @@ db.migrator()
     .migrate()
 ```
 
-迁移会自动创建 `eorm_schema_history` 历史表，按版本顺序执行脚本，并用 SHA-256 checksum 防止已执行脚本被修改。单个脚本可以包含多条 SQL，执行器会按分号拆分，同时避开字符串和注释里的分号。
+迁移会自动创建 `eorm_schema_history` 历史表，按版本顺序执行脚本，并用 SHA-256 checksum 防止已执行脚本被修改。读取和计算校验和时会先去除文件开头的 UTF-8 BOM 并将 CRLF/CR 换行统一规范化为 LF，确保 Windows 与 Linux 下的 checksum 及执行内容一致。单个脚本可以包含多条 SQL，执行器会按分号拆分，同时避开字符串和注释里的分号。
 `classpath:` 目录支持开发期文件目录和生产 jar 内资源目录。PostgreSQL 的 dollar-quoted block（例如 `DO $$ ... $$;` 和 `$tag$ ... $tag$;`）会作为单条语句处理，块内部的分号不会触发拆分。

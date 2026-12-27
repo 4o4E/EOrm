@@ -4,6 +4,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
+import top.e404.eorm.migration.MigrationScript
 import top.e404.eorm.migration.SqlMigrator
 import top.e404.eorm.migration.SqlScriptParser
 import java.net.JarURLConnection
@@ -13,6 +14,7 @@ import java.net.URLConnection
 import java.net.URLStreamHandler
 import java.nio.charset.StandardCharsets
 import java.nio.file.Path
+import java.security.MessageDigest
 import java.util.Collections
 import java.util.jar.JarEntry
 import java.util.jar.JarFile
@@ -72,6 +74,60 @@ class MigrationTest : BaseTest() {
         assertThrows<IllegalStateException> {
             db.migrator().locations(migrationDir.toString()).migrate()
         }
+    }
+
+    @Test
+    fun `migrator normalizes line endings and utf8 bom for checksum and execution`() {
+        val lfSql = "CREATE TABLE checksum_table(\n    id BIGINT PRIMARY KEY,\n    name VARCHAR(20)\n);\nINSERT INTO checksum_table(id, name) VALUES (1, 'Alice');\n"
+        val crlfSql = lfSql.replace("\n", "\r\n")
+        val crSql = lfSql.replace("\n", "\r")
+        val bomCrlfSql = "\uFEFF$crlfSql"
+
+        val script = migrationDir.resolve("V1__normalize_checksum.sql")
+        script.writeText(bomCrlfSql)
+
+        val first = db.migrator().locations(migrationDir.toString()).migrate()
+        assertEquals(listOf("1"), first.applied.map { it.version })
+        assertEquals(lfSql, first.applied.single().sql)
+        assertEquals(1, db.executor.queryMap("SELECT * FROM checksum_table", emptyList()).size)
+        val expectedLfChecksum = MessageDigest.getInstance("SHA-256")
+            .digest(lfSql.toByteArray(StandardCharsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+        val storedChecksum = db.executor.queryMap("SELECT checksum FROM eorm_schema_history WHERE version = '1'", emptyList())
+            .single().values.single().toString()
+        assertEquals(expectedLfChecksum, storedChecksum)
+
+        script.writeText(lfSql)
+        val afterLf = db.migrator().locations(migrationDir.toString()).migrate()
+        assertTrue(afterLf.applied.isEmpty())
+        assertEquals(listOf("1"), afterLf.skipped.map { it.version })
+
+        script.writeText(crlfSql)
+        val afterCrlf = db.migrator().locations(migrationDir.toString()).migrate()
+        assertTrue(afterCrlf.applied.isEmpty())
+        assertEquals(listOf("1"), afterCrlf.skipped.map { it.version })
+
+        script.writeText(crSql)
+        val afterCr = db.migrator().locations(migrationDir.toString()).migrate()
+        assertTrue(afterCr.applied.isEmpty())
+        assertEquals(listOf("1"), afterCr.skipped.map { it.version })
+
+        val programmatic = db.migrator()
+            .scripts(MigrationScript("1", "normalize checksum", "V1__normalize_checksum.sql", bomCrlfSql))
+            .migrate()
+        assertTrue(programmatic.applied.isEmpty())
+        assertEquals(listOf("1"), programmatic.skipped.map { it.version })
+    }
+
+    @Test
+    fun `sql script parser strips utf8 bom and normalizes crlf and cr line endings`() {
+        val statements = SqlScriptParser.splitStatements(
+            "\uFEFF-- first ; comment\rCREATE TABLE parser_test(id BIGINT);\r\n-- second ; comment\r\nINSERT INTO parser_test(id) VALUES (1);\r\n"
+        )
+
+        assertEquals(2, statements.size)
+        assertEquals("-- first ; comment\nCREATE TABLE parser_test(id BIGINT)", statements[0])
+        assertEquals("-- second ; comment\nINSERT INTO parser_test(id) VALUES (1)", statements[1])
     }
 
     @Test

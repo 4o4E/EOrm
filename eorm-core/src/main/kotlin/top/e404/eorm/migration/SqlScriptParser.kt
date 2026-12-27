@@ -1,10 +1,20 @@
 package top.e404.eorm.migration
 
 /**
+ * 统一去除脚本文本开头的 UTF-8 BOM 并将 CRLF / CR 换行规范化为 LF，
+ * 避免跨平台换行符与 BOM 差异导致 checksum 不一致或首条 SQL 解析失败。
+ */
+internal fun normalizeSqlScript(script: String): String =
+    script.removePrefix("\uFEFF")
+        .replace("\r\n", "\n")
+        .replace("\r", "\n")
+
+/**
  * SQL 脚本拆分器，按分号拆分多语句脚本，同时避开字符串和注释内的分号。
  */
 object SqlScriptParser {
     fun splitStatements(script: String): List<String> {
+        val normalized = normalizeSqlScript(script)
         val statements = ArrayList<String>()
         val current = StringBuilder()
         var i = 0
@@ -14,12 +24,12 @@ object SqlScriptParser {
         var inBlockComment = false
         var dollarQuoteDelimiter: String? = null
 
-        while (i < script.length) {
-            val c = script[i]
-            val next = script.getOrNull(i + 1)
+        while (i < normalized.length) {
+            val c = normalized[i]
+            val next = normalized.getOrNull(i + 1)
 
             dollarQuoteDelimiter?.let { delimiter ->
-                if (script.startsWith(delimiter, i)) {
+                if (normalized.startsWith(delimiter, i)) {
                     current.append(delimiter)
                     dollarQuoteDelimiter = null
                     i += delimiter.length
@@ -65,7 +75,7 @@ object SqlScriptParser {
 
             // PostgreSQL dollar quote 块内的分号属于块内容，不能作为语句分隔符。
             if (!inSingleQuote && !inDoubleQuote && c == '$') {
-                val delimiter = dollarQuoteDelimiterAt(script, i)
+                val delimiter = dollarQuoteDelimiterAt(normalized, i)
                 if (delimiter != null) {
                     current.append(delimiter)
                     dollarQuoteDelimiter = delimiter

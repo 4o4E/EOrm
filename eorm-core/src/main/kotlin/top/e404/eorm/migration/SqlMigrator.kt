@@ -256,7 +256,7 @@ class SqlMigrator(
     }
 
     private fun parseFile(path: Path): MigrationScript {
-        return parseScript(path.name, path.readText())
+        return parseScript(path.name, path.readText(StandardCharsets.UTF_8))
     }
 
     private fun parseJarEntry(jarFile: JarFile, entry: JarEntry, prefix: String): MigrationScript {
@@ -270,7 +270,7 @@ class SqlMigrator(
             ?: throw IllegalArgumentException("Invalid migration filename: $name. Expected V<version>__<description>.sql")
         val version = match.groupValues[1]
         val description = match.groupValues[2].removeSuffix(".sql").replace('_', ' ')
-        return MigrationScript(version, description, name, sql)
+        return MigrationScript(version, description, name, normalizeSqlScript(sql))
     }
 
     private fun isDirectSqlEntry(entry: JarEntry, prefix: String): Boolean {
@@ -288,7 +288,8 @@ class SqlMigrator(
     private fun Path.toRealPathIfExists(): Path = if (Files.exists(this)) toRealPath() else this
 
     private fun checksum(sql: String): String {
-        val digest = MessageDigest.getInstance("SHA-256").digest(sql.toByteArray(StandardCharsets.UTF_8))
+        val normalized = normalizeSqlScript(sql)
+        val digest = MessageDigest.getInstance("SHA-256").digest(normalized.toByteArray(StandardCharsets.UTF_8))
         return digest.joinToString("") { "%02x".format(it) }
     }
 
